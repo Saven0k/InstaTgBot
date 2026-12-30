@@ -1,0 +1,4 @@
+aiogram==3.34.0
+python-dotenv==1.2.5
+tzdata==2026.6
+aiohttp>=3.9,<4

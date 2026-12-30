@@ -1,0 +1,13 @@
+{
+  "name": "Вертикальный ролик — базовый",
+  "status": "starting-point",
+  "video": { "width": 1080, "height": 1920, "fps": 30, "codec": "h264", "audioCodec": "aac", "container": "mp4" },
+  "offsets": {
+    "timelineStartSeconds": 0,
+    "hookEndSeconds": 2,
+    "musicFadeInSeconds": 0.3,
+    "musicFadeOutSeconds": 0.5,
+    "textSafeMarginPx": { "left": 90, "right": 90, "top": 220, "bottom": 320 }
+  },
+  "captions": { "maxLines": 2, "sync": "speech" }
+}

@@ -1,0 +1,25 @@
+diff --git a/src/auth.ts b/src/auth.ts
+index d8a656c..5571e5b 100644
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -34,12 +34,16 @@ const SCOPES = [
+ ];
+ 
+ function openBrowser(url: string): void {
+-  const cmd =
+-    process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
++  // Windows "start" is a shell builtin, so spawn cannot execute it directly.
++  const windows = process.platform === "win32";
++  const cmd = windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open";
++  const args = windows ? ["url.dll,FileProtocolHandler", url] : [url];
+   try {
+-    spawn(cmd, [url], { detached: true, stdio: "ignore" }).unref();
++    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
++    child.on("error", () => { /* The URL is printed as a fallback. */ });
++    child.unref();
+   } catch {
+-    // Printing the URL is the real fallback.
++    // The URL is printed as a fallback.
+   }
+ }
+ 
