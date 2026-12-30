@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from instatgbot.vk_playwright import VkClipPublisher, GROUP_ID, LOGIN_MARKER, is_group_url
+from instatgbot.vk_playwright import VkClipPublisher, GROUP_ID, LOGIN_MARKER, is_group_url, clip_id_from_description_id
 from instatgbot.publishing import build_publishers
 
 
@@ -12,6 +12,8 @@ class VkClipTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(is_group_url("https://vk.ru/medrosavk"))
         self.assertFalse(is_group_url("https://vk.ru.example.org/medrosavk"))
         self.assertFalse(is_group_url("https://vk.ru/other"))
+        self.assertEqual(clip_id_from_description_id("clipDescription_-244273745_456239031"), "456239031")
+        self.assertIsNone(clip_id_from_description_id("clipDescription_-123_456239031"))
 
     async def test_profile_required_and_video_only(self):
         with tempfile.TemporaryDirectory() as tmp:

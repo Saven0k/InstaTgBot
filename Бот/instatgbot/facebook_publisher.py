@@ -132,9 +132,13 @@ class FacebookPublisher:
                     stage = "проверка редактора после загрузки"
                     dialog = await verify_composer(page, self.name)
                     stage = "ожидание кнопки публикации"
-                    submit = await _visible_unique(named(dialog, r"^(Post|Опубликовать)$"), 180)
-                    if not await submit.is_enabled():
-                        raise ValueError("Кнопка публикации недоступна")
+                    submit = dialog.get_by_role("button", name=re.compile(r"^(Post|Опубликовать)$", re.I))
+                    await submit.wait_for(state="visible", timeout=180000)
+                    deadline = asyncio.get_running_loop().time() + 180
+                    while not await submit.is_enabled():
+                        if asyncio.get_running_loop().time() >= deadline:
+                            raise TimeoutError("Видео ещё обрабатывается")
+                        await asyncio.sleep(1)
                     attempted = True
                     await submit.click(timeout=15000)
                     success = page.get_by_text(re.compile(

@@ -54,6 +54,17 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(restarted.get_post(pid, 10)["status"], "queued")
         self.assertEqual(restarted.get_state(10)["data"], {"back": True})
 
+    def test_reconcile_preserves_other_targets_and_unblocks_editing(self):
+        pid = self.queued()
+        self.store.finish_target(pid, "vk", "unknown")
+        self.store.finish_target(pid, "instagram", "blocked")
+        self.store.finish_post(pid, "unknown")
+        self.store.reconcile_published_target(pid, "vk", "https://vk.ru/clip-244273745_123")
+        post = self.store.get_post(pid, 10)
+        self.assertEqual(post["status"], "blocked")
+        self.assertEqual({t["platform"]: t["status"] for t in post["targets"]},
+                         {"vk": "published", "instagram": "blocked"})
+
     def test_schedule_requires_future_time_platform_and_existing_file(self):
         pid = self.post()
         with self.assertRaises(ValueError):

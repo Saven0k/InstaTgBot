@@ -62,6 +62,30 @@ async def verify_clip_editor(dialog):
         raise ValueError("Автор клипа не подтверждён.")
 
 
+def clip_id_from_description_id(value):
+    match = re.fullmatch(rf"clipDescription_-{GROUP_ID}_(\d+)", value or "")
+    return match.group(1) if match else None
+
+
+async def verify_published_clip(context, clip_id):
+    """Проверяет появление конкретного клипа в разделе сообщества после отправки."""
+    if not clip_id or not re.fullmatch(r"\d+", clip_id):
+        return None
+    page = await context.new_page()
+    try:
+        for _ in range(4):
+            await page.goto(GROUP_URL + "#section=short_videos", wait_until="domcontentloaded", timeout=60000)
+            link = page.locator(f'a[href*="/clip-{GROUP_ID}_{clip_id}"]')
+            try:
+                await link.first.wait_for(state="attached", timeout=15000)
+                return f"https://vk.ru/clip-{GROUP_ID}_{clip_id}"
+            except Exception:
+                await asyncio.sleep(3)
+        return None
+    finally:
+        await page.close()
+
+
 class VkClipPublisher:
     group_id = GROUP_ID
     supports_video = True
@@ -107,6 +131,9 @@ class VkClipPublisher:
                     caption = page.get_by_placeholder("О чём ваш клип?")
                     await caption.wait_for(state="visible", timeout=120000)
                     await caption.fill(post.get("caption") or "", timeout=15000)
+                    clip_id = clip_id_from_description_id(await caption.get_attribute("id"))
+                    if not clip_id:
+                        raise ValueError("ID клипа не подтверждён.")
                     if not await page.get_by_text(GROUP_NAME, exact=True).first.is_visible():
                         raise ValueError("Сообщество не подтверждено.")
                     stage = "ожидание публикации"
@@ -115,9 +142,10 @@ class VkClipPublisher:
                     # Playwright waits for the button to become enabled before clicking.
                     attempted = True
                     await publish.click(timeout=120000)
-                    success = page.get_by_text(re.compile(r"^(Клип опубликован|Клип успешно опубликован)$", re.I))
-                    await success.wait_for(state="visible", timeout=90000)
-                    return PublishResult("published")
+                    url = await verify_published_clip(context, clip_id)
+                    if not url:
+                        return PublishResult("unknown", error="Клип не найден в разделе сообщества. Проверьте VK перед повтором.")
+                    return PublishResult("published", url=url)
                 finally:
                     await context.close()
         except Exception as exc:

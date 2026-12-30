@@ -329,6 +329,27 @@ class Store:
             db.execute("UPDATE targets SET status=?,error=?,url=?,updated_at=? WHERE post_id=? AND platform=?",
                        (status, error, url, now_iso(), post_id, platform))
 
+    def reconcile_published_target(self, post_id: int, platform: str, url: str) -> None:
+        """Зафиксировать проверенную публикацию и вернуть остальные цели в очередь редактирования."""
+        if platform not in PLATFORMS:
+            raise ValueError("Неизвестная площадка")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            post = db.execute("SELECT status FROM posts WHERE id=?", (post_id,)).fetchone()
+            target = db.execute("SELECT status,url FROM targets WHERE post_id=? AND platform=?", (post_id, platform)).fetchone()
+            if not post or not target or post["status"] not in {"unknown", "blocked", "failed"}:
+                raise ValueError("Запись сейчас нельзя сверить")
+            if target["status"] == "published" and target["url"] == url:
+                pass
+            elif target["status"] in {"unknown", "blocked"}:
+                db.execute("UPDATE targets SET status='published',url=?,error=NULL,updated_at=? WHERE post_id=? AND platform=?",
+                           (url, now_iso(), post_id, platform))
+            else:
+                raise ValueError("Статус площадки изменился")
+            statuses = [r[0] for r in db.execute("SELECT status FROM targets WHERE post_id=?", (post_id,))]
+            status = "unknown" if "unknown" in statuses else "published" if all(s == "published" for s in statuses) else "blocked"
+            db.execute("UPDATE posts SET status=?,updated_at=? WHERE id=?", (status, now_iso(), post_id))
+
     def finish_post(self, post_id: int, status: str) -> None:
         if status not in POST_STATUSES:
             raise ValueError("Недопустимый статус публикации")
