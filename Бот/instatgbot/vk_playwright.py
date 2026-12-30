@@ -84,6 +84,7 @@ class VkClipPublisher:
         if not path or not path.is_file() or path.stat().st_size == 0 or path.suffix.lower() not in {".mp4", ".mov"}:
             return PublishResult("failed", error="Для VK Клипа нужен непустой MP4 или MOV.")
         attempted = False
+        stage = "открытие редактора"
         try:
             from playwright.async_api import async_playwright
             async with asyncio.timeout(900), async_playwright() as playwright:
@@ -96,43 +97,33 @@ class VkClipPublisher:
                     if await upload.count() != 1:
                         raise ValueError("Поле загрузки неоднозначно.")
                     await upload.set_input_files(str(path), timeout=60000)
-                    # VK can open a separate editing stage after processing the video.
-                    caption_text = post.get("caption") or ""
-                    caption_filled = not caption_text.strip()
-                    for _ in range(4):
-                        caption = dialog.get_by_role("textbox", name=re.compile("описан|подпис|текст", re.I))
-                        if await caption.count() == 1 and await caption.is_visible():
-                            await caption.fill(caption_text, timeout=15000)
-                            caption_filled = True
-                        publish = dialog.get_by_role("button", name=re.compile(r"^Опубликовать(?: клип)?$", re.I))
-                        if await publish.count() == 1 and await publish.is_visible():
-                            break
-                        next_button = dialog.get_by_role("button", name="Далее", exact=True)
-                        await next_button.wait_for(state="visible", timeout=120000)
-                        await next_button.click(timeout=15000)
-                        await page.wait_for_timeout(1000)
-                    else:
-                        raise ValueError("Кнопка публикации не найдена.")
-                    if not await publish.is_enabled():
-                        raise ValueError("Публикация недоступна.")
-                    if not caption_filled:
-                        raise ValueError("Описание не добавлено.")
-                    if await dialog.get_by_text(GROUP_NAME, exact=True).count() != 1:
-                        raise ValueError("Автор клипа изменился.")
-                    # Only a confirmed community editor may submit.
-                    if not is_group_url(page.url):
-                        raise ValueError("Адрес сообщества изменился.")
+                    # После выбора файла VK переводит на отдельную страницу публикации.
+                    stage = "открытие страницы загрузки"
+                    await page.wait_for_url(f"**/clips/upload-{GROUP_ID}*", timeout=120000)
+                    parsed = urlsplit(page.url)
+                    if parsed.hostname not in {"vk.ru", "vk.com"} or parsed.path != f"/clips/upload-{GROUP_ID}":
+                        raise ValueError("Страница загрузки не подтверждена.")
+                    stage = "ввод описания"
+                    caption = page.get_by_placeholder("О чём ваш клип?")
+                    await caption.wait_for(state="visible", timeout=120000)
+                    await caption.fill(post.get("caption") or "", timeout=15000)
+                    if not await page.get_by_text(GROUP_NAME, exact=True).first.is_visible():
+                        raise ValueError("Сообщество не подтверждено.")
+                    stage = "ожидание публикации"
+                    publish = page.get_by_role("button", name="Опубликовать", exact=True)
+                    await publish.wait_for(state="visible", timeout=120000)
+                    # Playwright waits for the button to become enabled before clicking.
                     attempted = True
-                    await publish.click(timeout=15000)
+                    await publish.click(timeout=120000)
                     success = page.get_by_text(re.compile(r"^(Клип опубликован|Клип успешно опубликован)$", re.I))
                     await success.wait_for(state="visible", timeout=90000)
                     return PublishResult("published")
                 finally:
                     await context.close()
-        except Exception:
+        except Exception as exc:
             if attempted:
                 return PublishResult("unknown", error="Результат VK неизвестен. Проверьте Клипы перед повтором.")
-            return PublishResult("blocked", error="Не удалось подтвердить редактор VK Клипов. Проверьте вход и интерфейс.")
+            return PublishResult("blocked", error=f"VK: сбой на этапе «{stage}» ({type(exc).__name__}).")
 
 
 async def verify_login():

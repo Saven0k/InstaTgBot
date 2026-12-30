@@ -60,7 +60,7 @@ def named(scope, pattern):
 
 async def verify_composer(page, name):
     # Require explicit author identification in the composer, never just a feed mention.
-    dialog = page.get_by_role("dialog")
+    dialog = page.locator('[role="dialog"][aria-modal="true"]').filter(has_text=name)
     await dialog.wait_for(state="visible", timeout=30000)
     if await dialog.count() != 1 or not await dialog.is_visible():
         raise ValueError("Редактор Facebook не найден")
@@ -104,6 +104,7 @@ class FacebookPublisher:
         if not path and not caption:
             return PublishResult("failed", error="Пустая публикация.")
         attempted = False
+        stage = "открытие редактора"
         try:
             from playwright.async_api import async_playwright
             async with asyncio.timeout(900), async_playwright() as playwright:
@@ -112,12 +113,14 @@ class FacebookPublisher:
                 try:
                     page = context.pages[0] if context.pages else await context.new_page()
                     dialog = await self.open_composer(page)
+                    stage = "ввод описания"
                     if caption:
                         box = dialog.get_by_role("textbox")
                         if await box.count() != 1:
                             raise ValueError("Поле текста неоднозначно")
                         await box.fill(caption, timeout=15000)
                     if path:
+                        stage = "загрузка видео"
                         upload = dialog.locator('input[type="file"]')
                         if await upload.count() != 1:
                             media = await _visible_unique(named(dialog, r"^(Photo/video|Add photos/videos|Фото/видео|Добавить фото/видео)$"), 15)
@@ -126,7 +129,9 @@ class FacebookPublisher:
                         if await upload.count() != 1:
                             raise ValueError("Поле загрузки неоднозначно")
                         await upload.set_input_files(str(path), timeout=60000)
+                    stage = "проверка редактора после загрузки"
                     dialog = await verify_composer(page, self.name)
+                    stage = "ожидание кнопки публикации"
                     submit = await _visible_unique(named(dialog, r"^(Post|Опубликовать)$"), 180)
                     if not await submit.is_enabled():
                         raise ValueError("Кнопка публикации недоступна")
@@ -138,10 +143,10 @@ class FacebookPublisher:
                     return PublishResult("published")
                 finally:
                     await context.close()
-        except Exception:
+        except Exception as exc:
             if attempted:
                 return PublishResult("unknown", error="Результат Facebook неизвестен. Проверьте страницу перед повтором.")
-            return PublishResult("blocked", error="Не удалось подтвердить страницу или распознать редактор Facebook. Проверьте вход и интерфейс.")
+            return PublishResult("blocked", error=f"Facebook: сбой на этапе «{stage}» ({type(exc).__name__}).")
 
     async def login(self):
         if not self.identity or not self.profile:
