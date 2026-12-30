@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from .instagram_playwright import _visible_unique
 from .publishing import PublishResult
@@ -33,8 +33,15 @@ def profile_from_env():
 
 def is_facebook_page(url, slug):
     parsed = urlsplit(url)
+    if slug.isdigit() and parsed.path == "/profile.php":
+        return (parsed.scheme == "https" and parsed.hostname in {"facebook.com", "www.facebook.com"}
+                and parse_qs(parsed.query).get("id") == [slug])
     return (parsed.scheme == "https" and parsed.hostname in {"facebook.com", "www.facebook.com"}
             and parsed.path.strip("/").lower() == slug.lower())
+
+
+def page_url(slug):
+    return f"https://www.facebook.com/profile.php?id={slug}" if slug.isdigit() else f"https://www.facebook.com/{slug}"
 
 
 def marker_matches(profile, identity):
@@ -54,10 +61,11 @@ def named(scope, pattern):
 async def verify_composer(page, name):
     # Require explicit author identification in the composer, never just a feed mention.
     dialog = page.get_by_role("dialog")
+    await dialog.wait_for(state="visible", timeout=30000)
     if await dialog.count() != 1 or not await dialog.is_visible():
         raise ValueError("Редактор Facebook не найден")
-    identity = dialog.get_by_text(re.compile(
-        r"^(?:Posting as|Публикация от имени|Публикуете как)\s+" + re.escape(name) + r"$", re.I))
+    identity = dialog.get_by_text(name, exact=True)
+    await identity.wait_for(state="visible", timeout=30000)
     if await identity.count() != 1 or not await identity.is_visible():
         raise ValueError("Не удалось подтвердить автора публикации")
     return dialog
@@ -79,10 +87,10 @@ class FacebookPublisher:
                    os.getenv("FB_PLAYWRIGHT_HEADLESS", "").lower() == "true")
 
     async def open_composer(self, page):
-        await page.goto(f"https://www.facebook.com/{self.slug}", wait_until="domcontentloaded", timeout=60000)
+        await page.goto(page_url(self.slug), wait_until="domcontentloaded", timeout=60000)
         if not is_facebook_page(page.url, self.slug):
             raise ValueError("Страница Facebook не подтверждена")
-        create = await _visible_unique(named(page, r"^(Create post|Write a post|What's on your mind\?|Создать публикацию|Напишите что-нибудь)$"), 30)
+        create = await _visible_unique(named(page, r"^(Create post|Write a post|What's on your mind\?|Что у вас нового\?|Создать публикацию|Напишите что-нибудь)$"), 30)
         await create.click(timeout=15000)
         return await verify_composer(page, self.name)
 
