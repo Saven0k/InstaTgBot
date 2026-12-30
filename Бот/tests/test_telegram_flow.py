@@ -157,13 +157,31 @@ class TelegramFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.message(text="/queue")
         reply = self.session.calls[-1]
         data = [b.callback_data for row in reply.reply_markup.inline_keyboard for b in row]
-        self.assertIn("list:queue:1", data)
+        self.assertIn("q:open:unassigned:0", data)
         self.assertNotIn("p:view:1", data)
-        await self.action("list:queue:1")
+        await self.action("q:open:unassigned:1")
+        reply = self.session.calls[-1]
+        data = [b.callback_data for row in reply.reply_markup.inline_keyboard for b in row]
+        self.assertIn("q:open:unassigned:0", data)
+        await self.action("q:open:unassigned:2")
         reply = self.session.calls[-1]
         data = [b.callback_data for row in reply.reply_markup.inline_keyboard for b in row]
         self.assertIn("p:view:1", data)
-        self.assertIn("list:queue:0", data)
+        self.assertIn("q:menu", data)
+
+    async def test_queue_is_filtered_by_platform_and_owner(self):
+        for owner, platforms in [(42, ["instagram", "vk"]), (42, ["vk"]), (99, ["instagram"])]:
+            post = self.store.create_post(owner, owner, "file", "unused", "clip.mp4")
+            self.store.update_post(post, owner, platforms=platforms)
+        counts = self.store.queue_counts(42)
+        self.assertEqual((counts["instagram"], counts["vk"], counts["all"]), (1, 2, 2))
+        await self.message(text="/queue")
+        await self.action("q:open:instagram:0")
+        reply = self.session.calls[-1]
+        data = [b.callback_data for row in reply.reply_markup.inline_keyboard for b in row]
+        self.assertIn("p:view:1", data)
+        self.assertNotIn("p:view:2", data)
+        self.assertNotIn("p:view:3", data)
 
 
 class ScheduleTests(unittest.TestCase):

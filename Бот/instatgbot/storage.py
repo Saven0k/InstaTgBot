@@ -224,16 +224,38 @@ class Store:
                        (*fields.values(), post_id, owner_id))
             return True
 
-    def list_posts(self, owner_id: int, history: bool = False, limit: int = 20, offset: int = 0) -> list[dict]:
+    def list_posts(self, owner_id: int, history: bool = False, limit: int = 20, offset: int = 0,
+                   platform: str | None = None) -> list[dict]:
+        if platform is not None and platform not in PLATFORMS | {"all", "unassigned"}:
+            raise ValueError("Неизвестная площадка")
         statuses = ("published", "cancelled", "failed", "unknown") if history else (
             "draft", "queued", "processing", "blocked")
         marks = ",".join("?" for _ in statuses)
+        condition, args = "", []
+        if platform == "unassigned":
+            condition = " AND json_array_length(platforms)=0"
+        elif platform and platform != "all":
+            condition = " AND EXISTS (SELECT 1 FROM json_each(posts.platforms) WHERE value=?)"
+            args.append(platform)
+        order = "scheduled_at IS NULL, scheduled_at ASC, id DESC" if platform else "id DESC"
         with self._db() as db:
             rows = db.execute(f"""
-                SELECT * FROM posts WHERE owner_id=? AND status IN ({marks})
-                ORDER BY id DESC LIMIT ? OFFSET ?
-            """, (owner_id, *statuses, max(1, min(int(limit), 100)), max(0, int(offset)))).fetchall()
+                SELECT * FROM posts WHERE owner_id=? AND status IN ({marks}) {condition}
+                ORDER BY {order} LIMIT ? OFFSET ?
+            """, (owner_id, *statuses, *args, max(1, min(int(limit), 100)), max(0, int(offset)))).fetchall()
             return [self._post(db, row) for row in rows]
+
+    def queue_counts(self, owner_id: int) -> dict[str, int]:
+        statuses = "('draft','queued','processing','blocked')"
+        counts = dict.fromkeys(PLATFORMS | {"all", "unassigned"}, 0)
+        with self._db() as db:
+            counts["all"] = db.execute(f"SELECT count(*) FROM posts WHERE owner_id=? AND status IN {statuses}", (owner_id,)).fetchone()[0]
+            counts["unassigned"] = db.execute(f"SELECT count(*) FROM posts WHERE owner_id=? AND status IN {statuses} AND json_array_length(platforms)=0", (owner_id,)).fetchone()[0]
+            for key, count in db.execute(f"""SELECT j.value,count(DISTINCT p.id) FROM posts p, json_each(p.platforms) j
+                    WHERE p.owner_id=? AND p.status IN {statuses} GROUP BY j.value""", (owner_id,)):
+                if key in PLATFORMS:
+                    counts[key] = count
+        return counts
 
     def schedule(self, post_id: int, owner_id: int, approved_platforms=(), allow_duplicates=()) -> bool:
         approved_platforms = set(approved_platforms)
@@ -253,8 +275,8 @@ class Store:
             if not post["platforms"]:
                 raise ValueError("Выберите хотя бы одну площадку")
             if not post["media_path"]:
-                if not set(post["platforms"]) <= {"telegram", "vk"} or not post["caption"].strip():
-                    raise ValueError("Для текстового поста выберите Telegram или VK и добавьте текст")
+                if not set(post["platforms"]) <= {"telegram", "vk", "facebook"} or not post["caption"].strip():
+                    raise ValueError("Для текстового поста выберите Telegram, VK или Facebook и добавьте текст")
             elif not Path(post["media_path"]).is_file():
                 raise ValueError("Видеофайл отсутствует на диске")
             if any(target["status"] == "unknown" for target in post["targets"]):

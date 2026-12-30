@@ -30,6 +30,7 @@ STATUSES = {
 }
 EDITABLE = {"draft", "queued", "blocked", "failed"}
 CAPTION_LIMIT = 2200
+PLATFORM_ICONS = {"instagram": "📸", "vk": "🔵", "facebook": "🌐", "youtube": "▶️", "telegram": "✈️", "max": "💬"}
 
 
 def parse_schedule(text: str, tz_name: str, now: datetime | None = None) -> str:
@@ -247,6 +248,65 @@ def build_router(store, settings, bot=None) -> Router:
             rows.append(navigation)
         await message.answer("\n\n".join(lines)[:4096], parse_mode=None, reply_markup=buttons(rows))
 
+    async def render_queue(message: Message, text: str, rows, edit: bool):
+        markup = buttons(rows)
+        if edit:
+            try:
+                await message.edit_text(text, parse_mode=None, reply_markup=markup)
+                return
+            except TelegramBadRequest as exc:
+                if "message is not modified" in str(exc).lower():
+                    return
+        await message.answer(text, parse_mode=None, reply_markup=markup)
+
+    async def queue_menu(message: Message, owner_id: int, edit: bool = False):
+        counts = store.queue_counts(owner_id)
+        rows = [[(f"{PLATFORM_ICONS[key]} {label} · {counts[key]}", f"q:open:{key}:0")]
+                for key, label in PLATFORMS.items()]
+        rows.append([(f"📚 Все записи · {counts['all']}", "q:open:all:0")])
+        rows.append([(f"📁 Без площадки · {counts['unassigned']}", "q:open:unassigned:0")])
+        await render_queue(message, "📅 Очередь публикаций\n\nВыбери соцсеть. Рядом с названием указано число записей в очереди.", rows, edit)
+
+    async def queue_platform(message: Message, owner_id: int, platform: str, page: int, edit: bool = False):
+        size = 8
+        posts = store.list_posts(owner_id, limit=size + 1, offset=page * size, platform=platform)
+        title = {"all": "Все записи", "unassigned": "Без площадки"}.get(platform, PLATFORMS.get(platform, platform))
+        icon = PLATFORM_ICONS.get(platform, "📁" if platform == "unassigned" else "📚")
+        lines = [f"{icon} Очередь · {title}  |  Страница {page + 1}"]
+        rows = []
+        for post in posts[:size]:
+            target = next((t for t in post["targets"] if t["platform"] == platform), None)
+            status = target["status"] if target and target["status"] != "pending" else post["status"]
+            label = (post.get("caption") or post.get("file_name") or "Без названия").replace("\n", " ")[:80]
+            when = pretty_time(post.get("scheduled_at"), post.get("timezone") or settings.timezone)
+            lines.append(f"№{post['id']} · {STATUSES.get(status, status)}\n🕒 {when}\n{label}")
+            rows.append([(f"Открыть №{post['id']}", f"p:view:{post['id']}")])
+        if not posts:
+            lines.append("Здесь пока нет записей.")
+        nav = []
+        if page:
+            nav.append(("← Назад", f"q:open:{platform}:{page - 1}"))
+        if len(posts) > size:
+            nav.append(("Далее →", f"q:open:{platform}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([("↩ Выбрать соцсеть", "q:menu")])
+        await render_queue(message, "\n\n".join(lines), rows, edit)
+
+    @router.callback_query(F.data.startswith("q:"))
+    async def queue_navigation(callback: CallbackQuery):
+        parts = callback.data.split(":")
+        if parts == ["q", "menu"]:
+            await callback.answer()
+            await queue_menu(callback.message, callback.from_user.id, edit=True)
+            return
+        if (len(parts) != 4 or parts[1] != "open" or parts[2] not in set(PLATFORMS) | {"all", "unassigned"}
+                or not parts[3].isdigit() or len(parts[3]) > 6):
+            await callback.answer("Некорректная страница.")
+            return
+        await callback.answer()
+        await queue_platform(callback.message, callback.from_user.id, parts[2], int(parts[3]), edit=True)
+
     @router.callback_query(F.data.startswith("list:"))
     async def list_page(callback: CallbackQuery):
         parts = callback.data.split(":")
@@ -282,7 +342,7 @@ def build_router(store, settings, bot=None) -> Router:
     @router.message(Command("queue"))
     @router.message(F.text == "📅 Очередь")
     async def queue(message: Message):
-        await listings(message, history=False)
+        await queue_menu(message, message.from_user.id)
 
     @router.message(Command("history"))
     @router.message(F.text == "📚 История")
