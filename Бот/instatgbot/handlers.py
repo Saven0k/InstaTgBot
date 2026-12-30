@@ -152,7 +152,7 @@ def build_router(store, settings, bot=None) -> Router:
         if "vk" in post.get("platforms", []) and publishers["vk"].enabled:
             text += f"\nСообщество VK: {publishers['vk'].group_id}"
         if "facebook" in post.get("platforms", []) and publishers["facebook"].enabled:
-            text += f"\nСтраница Facebook: {publishers['facebook'].page_id}"
+            text += f"\nСтраница Facebook: {publishers['facebook'].name}"
         for target in post.get("targets", []):
             text += f"\n{PLATFORMS.get(target['platform'], target['platform'])}: {STATUSES.get(target['status'], target['status'])}"
             if target.get("url"):
