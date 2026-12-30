@@ -38,6 +38,8 @@ async def process_one(store, publishers: dict[str, Publisher], notify: Callable[
         publisher = publishers.get(platform)
         if text_only and platform not in {"telegram", "vk", "facebook"}:
             status, url, error = "blocked", None, "Текстовый пост доступен только для Telegram, VK и Facebook."
+        elif text_only and publisher and not getattr(publisher, "supports_text", True):
+            status, url, error = "blocked", None, "VK Клипы требуют видео."
         elif missing:
             status, url, error = "failed", None, "Видеофайл отсутствует. Отправьте видео заново."
         elif missed:

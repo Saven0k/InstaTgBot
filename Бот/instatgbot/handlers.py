@@ -114,7 +114,8 @@ def build_router(store, settings, bot=None) -> Router:
     async def show_platforms(message: Message, post: dict):
         chosen = post.get("platforms", [])
         rows = [[(f"{'✅ ' if key in chosen else '▫️ '}{label}", f"p:toggle:{post['id']}:{key}")]
-                for key, label in PLATFORMS.items() if post.get("media_path") or key in {"telegram", "vk", "facebook"}]
+                for key, label in PLATFORMS.items() if post.get("media_path") or (
+                    key in {"telegram", "vk", "facebook"} and getattr(publishers[key], "supports_text", True))]
         rows += [[("Продолжить →", f"p:platforms_done:{post['id']}")],
                  [("Отменить публикацию", f"p:cancel:{post['id']}")]]
         await message.answer("Выберите площадки. Можно несколько.", reply_markup=buttons(rows))

@@ -31,6 +31,7 @@ def build_publishers(bot=None) -> dict[str, Publisher]:
     from .youtube_mcp import YouTubePublisher
     from .telegram_channel import TelegramChannelPublisher
     from .vk_publisher import VkWallPublisher
+    from .vk_playwright import VkClipPublisher
     from .instagram_playwright import InstagramPublisher
 
     publishers = {name: NotConnectedPublisher() for name in PLATFORMS}
@@ -40,7 +41,9 @@ def build_publishers(bot=None) -> dict[str, Publisher]:
     telegram = TelegramChannelPublisher.from_environment(bot)
     if telegram.enabled:
         publishers["telegram"] = telegram
-    vk = VkWallPublisher.from_environment()
+    vk = VkClipPublisher.from_environment()
+    if not vk.enabled:
+        vk = VkWallPublisher.from_environment()
     if vk.enabled:
         publishers["vk"] = vk
     instagram = InstagramPublisher.from_environment()
